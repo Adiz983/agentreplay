@@ -18,11 +18,11 @@ Needs Python 3.9+ (developed on 3.14 / Windows and on Linux; 3.9 itself is not y
     py demo.py
     py -m unittest discover -s tests -t . -v
 
-On macOS or Linux, use `python3` instead of `py`. Expect 16 passing tests.
+On macOS or Linux, use `python3` instead of `py`. Expect 20 passing tests.
 
 ## Demo: finding a retry loop
 A sample agent's order lookup times out four times. Replaying with that tool output fixed at step 2
-(and two hand-written model stubs) gives this output, from a real terminal run.
+(and two hand-written model stubs) gives this output from `demo.py`.
 **The model is fake and the prices are made up**, so the dollar figures only illustrate the report.
 
     First divergence: step 2  tool:lookup_order -> tool:lookup_order
@@ -30,16 +30,24 @@ A sample agent's order lookup times out four times. Replaying with that tool out
       response.value.error: "upstream_timeout" -> null
       response.value.status: null -> "delivered"
 
+    Step changes (baseline -> candidate):
+      - removed 8 (steps 2, 3, 4, 5, 6, 7, 8, 9): tool:lookup_order x4, llm:llm x4
+      ~ 11 -> 3  llm:llm  (request.messages)
+      ~ 13 -> 5  llm:llm  (request.messages)
+
     metric                      baseline   candidate       delta
     steps                             13           5          -8
     llm_calls                          7           3          -4
-    input_tokens                    1197         237        -960
-    output_tokens                    134          51         -83
-    cost_usd                    0.005601    0.001476   -0.004125
+    input_tokens                    1197        ~237       ~-960
+    output_tokens                    134         ~51        ~-83
+    cost_usd                    0.005601   ~0.001476  ~-0.004125
     max_repeated_tool_call             5           1          -4
 
     status: ok -> ok
     tool calls: {'lookup_order': 5, 'issue_refund': 1} -> {'lookup_order': 1, 'issue_refund': 1}
+    WARNING: candidate: 2 of 3 llm calls are stubbed, so ~ token and cost figures are not measured and their deltas are not savings
+
+`~` marks figures that include stubbed steps.
 
 ## A live local-model run
 Recorded with `qwen/qwen3.5-9b` on LM Studio, then replayed 10/10 times identically. Changing one filing
@@ -47,7 +55,7 @@ returned by a tool at step 8 stops with:
 
     unresolved: step 9: no recorded response for llm:llm (changed since recording: messages). Add stubs.9 to the overrides.
 
-With a hand-written stub for step 9, the diff is (final output lines omitted):
+With a hand-written stub for step 9, the diff was (Day 4 format, final output lines omitted):
 
     First divergence: step 8  tool:read_filing -> tool:read_filing
       response.value.text: "Current report: CFO resigned effective immediately. Credit covenant waiver obtained." -> "Current report: routine board meeting. No material changes."
@@ -63,7 +71,7 @@ With a hand-written stub for step 9, the diff is (final output lines omitted):
     status: ok -> ok
 
 **The token deltas here are not savings.** The stubbed step is estimated (characters / 4) while the baseline
-was counted by the model server. Flagging this in the diff is the first Day 5 task.
+was counted by the model server. Since Day 5 the diff marks such figures with `~` and warns.
 Traces are not committed, so this run can't be reproduced from a clone; the demo above can.
 
 ## Using it
@@ -83,18 +91,18 @@ Steps before `from_step` must match the recording exactly.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         16 tests
+    tests/         20 tests
 
 ## Current limits
 - Sequential, non-streaming calls; one tool call per model reply.
 - **Traces store prompts and tool data in plain text. There is no redaction yet.**
 - The replay network and side-effect checks are test aids, not a security sandbox.
-- Diff compares steps by position and does not realign inserted or removed steps.
+- Diff alignment is heuristic: repeated identical steps can be paired in more than one way.
 - Prices are a hand-maintained table; unknown models report `null`, not zero.
 
 ## Roadmap
 - [x] Days 1-4: capture, offline replay, live adapter, determinism checks, overrides
-- [ ] Day 5: flag estimated tokens, align inserted/removed steps, changed arguments, `--json` tests
+- [x] Day 5: flag estimated tokens, align inserted/removed steps, changed arguments, `--json` tests
 - [ ] Day 6: redact secrets before writing; test tool errors, crashes mid-run, unknown prices
 - [ ] Day 7: end-to-end proof from a fresh clone
 
