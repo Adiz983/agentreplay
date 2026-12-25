@@ -1,0 +1,16 @@
+# Traces hold raw prompts, model output and tool data
+traces/
+*.jsonl
+# Secrets
+.env
+.env.*
+# Archives and scratch files
+*.zip
+paste.txt
+steps.txt
+audit.txt
+/fix*.json
+# Python
+__pycache__/
+*.py[cod]
+.venv/

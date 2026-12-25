@@ -1,0 +1,6 @@
+{
+  "from_step": 8,
+  "tool_outputs": {
+    "8": {"filing_id": "ACME-8K", "text": "Current report: routine board meeting. No material changes."}
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "from_step": 8,
+  "tool_outputs": {
+    "8": {"filing_id": "ACME-8K", "text": "Current report: routine board meeting. No material changes."}
+  },
+  "stubs": {
+    "9": {"text": "HAND-WRITTEN STUB: customer concentration and material weakness (ACME-10K). No 8-K risks."}
+  }
+}

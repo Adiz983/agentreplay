@@ -1,0 +1,7 @@
+{
+  "tool_outputs": {"2": {"status": "delivered", "amount": 40}},
+  "stubs": {
+    "3": {"text": "", "tool_call": {"name": "issue_refund", "args": {"order_id": "A17", "amount": 40}}},
+    "5": {"text": "Refund issued.", "tool_call": null}
+  }
+}

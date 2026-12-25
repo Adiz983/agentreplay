@@ -1,0 +1,102 @@
+# agentreplay
+
+**Record an AI agent run once. Replay it offline, change one step, and see what diverged and what it cost.**
+
+Early prototype. Python, standard library only, JSONL traces.
+
+## Why
+Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
+and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
+tool call and wrapped nondeterministic value, then serves them back without calling anything live.
+If a change makes a request the recording can't answer, replay stops and names the step. It never invents a response.
+
+## Quickstart (under 30 seconds, no API key, no install)
+Needs Python 3.9+ (developed on 3.14 / Windows and on Linux; 3.9 itself is not yet tested).
+
+    git clone https://github.com/Adiz983/agentreplay.git
+    cd agentreplay
+    py demo.py
+    py -m unittest discover -s tests -t . -v
+
+On macOS or Linux, use `python3` instead of `py`. Expect 16 passing tests.
+
+## Demo: finding a retry loop
+A sample agent's order lookup times out four times. Replaying with that tool output fixed at step 2
+(and two hand-written model stubs) gives this output, from a real terminal run.
+**The model is fake and the prices are made up**, so the dollar figures only illustrate the report.
+
+    First divergence: step 2  tool:lookup_order -> tool:lookup_order
+      response.value.amount: null -> 40
+      response.value.error: "upstream_timeout" -> null
+      response.value.status: null -> "delivered"
+
+    metric                      baseline   candidate       delta
+    steps                             13           5          -8
+    llm_calls                          7           3          -4
+    input_tokens                    1197         237        -960
+    output_tokens                    134          51         -83
+    cost_usd                    0.005601    0.001476   -0.004125
+    max_repeated_tool_call             5           1          -4
+
+    status: ok -> ok
+    tool calls: {'lookup_order': 5, 'issue_refund': 1} -> {'lookup_order': 1, 'issue_refund': 1}
+
+## A live local-model run
+Recorded with `qwen/qwen3.5-9b` on LM Studio, then replayed 10/10 times identically. Changing one filing
+returned by a tool at step 8 stops with:
+
+    unresolved: step 9: no recorded response for llm:llm (changed since recording: messages). Add stubs.9 to the overrides.
+
+With a hand-written stub for step 9, the diff is (final output lines omitted):
+
+    First divergence: step 8  tool:read_filing -> tool:read_filing
+      response.value.text: "Current report: CFO resigned effective immediately. Credit covenant waiver obtained." -> "Current report: routine board meeting. No material changes."
+
+    metric                      baseline   candidate       delta
+    steps                              9           9          +0
+    llm_calls                          4           4          +0
+    input_tokens                    1957        1658        -299
+    output_tokens                    335         256         -79
+    cost_usd                        None        None         n/a
+    max_repeated_tool_call             1           1          +0
+
+    status: ok -> ok
+
+**The token deltas here are not savings.** The stubbed step is estimated (characters / 4) while the baseline
+was counted by the model server. Flagging this in the diff is the first Day 5 task.
+Traces are not committed, so this run can't be reproduced from a clone; the demo above can.
+
+## Using it
+An agent module exposes `run(ctx, input)`, `LLM(request) -> {text, tool_call, usage}` and `TOOLS`,
+and does all I/O through `ctx.llm`, `ctx.tool` or `ctx.effect`.
+`agentreplay/adapters/openai_compat.py` works with OpenAI-compatible chat endpoints (tested with LM Studio).
+
+    py -m agentreplay record MODULE:run --input TEXT -o traces/a.jsonl
+    py -m agentreplay replay traces/a.jsonl [--overrides FILE] -o traces/b.jsonl
+    py -m agentreplay diff traces/a.jsonl traces/b.jsonl [--json]
+    py -m agentreplay show traces/a.jsonl
+    py -m examples.verify_determinism traces/a.jsonl
+
+Overrides: `from_step`, `model`, `system`, `tool_outputs{step}`, `stubs{step}`.
+Steps before `from_step` must match the recording exactly.
+
+## Layout
+    agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
+    examples/      sample agents, override files, determinism checker
+    tests/         16 tests
+
+## Current limits
+- Sequential, non-streaming calls; one tool call per model reply.
+- **Traces store prompts and tool data in plain text. There is no redaction yet.**
+- The replay network and side-effect checks are test aids, not a security sandbox.
+- Diff compares steps by position and does not realign inserted or removed steps.
+- Prices are a hand-maintained table; unknown models report `null`, not zero.
+
+## Roadmap
+- [x] Days 1-4: capture, offline replay, live adapter, determinism checks, overrides
+- [ ] Day 5: flag estimated tokens, align inserted/removed steps, changed arguments, `--json` tests
+- [ ] Day 6: redact secrets before writing; test tool errors, crashes mid-run, unknown prices
+- [ ] Day 7: end-to-end proof from a fresh clone
+
+## License
+MIT
