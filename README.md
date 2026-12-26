@@ -18,7 +18,7 @@ Needs Python 3.9+ (developed on 3.14 / Windows and on Linux; 3.9 itself is not y
     py demo.py
     py -m unittest discover -s tests -t . -v
 
-On macOS or Linux, use `python3` instead of `py`. Expect 20 passing tests.
+On macOS or Linux, use `python3` instead of `py`. Expect 25 passing tests.
 
 ## Demo: finding a retry loop
 A sample agent's order lookup times out four times. Replaying with that tool output fixed at step 2
@@ -88,14 +88,26 @@ and does all I/O through `ctx.llm`, `ctx.tool` or `ctx.effect`.
 Overrides: `from_step`, `model`, `system`, `tool_outputs{step}`, `stubs{step}`.
 Steps before `from_step` must match the recording exactly.
 
+## Redaction and CI gate
+
+    py -m agentreplay record MODULE:run --input TEXT -o traces/a.jsonl --redact
+    py -m agentreplay redact traces/a.jsonl -o fixtures/a.jsonl [--pattern REGEX]
+    py -m agentreplay diff fixtures/a.jsonl traces/b.jsonl --fail-on drift,loop,tokens,status
+
+`diff --fail-on` exits 0 (passed), 1 (failed) or 2 (usage or file error). Options: `--max-loop N`,
+`--max-token-delta PCT`, `--allow-stubbed-fail`. The token check is skipped, and says so, when calls are stubbed.
+`record --redact` learns a secret field's value only when it first appears, so earlier free-text copies can slip
+through; `redact` on a finished trace scans the whole file first. Read a redacted trace before committing it (`*.jsonl` is ignored, so add fixtures with `git add -f`).
+If you redacted with `--pattern`, pass the same pattern to `replay`.
+
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         20 tests
+    tests/         25 tests
 
 ## Current limits
 - Sequential, non-streaming calls; one tool call per model reply.
-- **Traces store prompts and tool data in plain text. There is no redaction yet.**
+- **Traces are plain text. Redaction is opt-in and best-effort: it misses unknown secret formats and does not remove personal data.**
 - The replay network and side-effect checks are test aids, not a security sandbox.
 - Diff alignment is heuristic: repeated identical steps can be paired in more than one way.
 - Prices are a hand-maintained table; unknown models report `null`, not zero.
@@ -103,7 +115,7 @@ Steps before `from_step` must match the recording exactly.
 ## Roadmap
 - [x] Days 1-4: capture, offline replay, live adapter, determinism checks, overrides
 - [x] Day 5: flag estimated tokens, align inserted/removed steps, changed arguments, `--json` tests
-- [ ] Day 6: redact secrets before writing; test tool errors, crashes mid-run, unknown prices
+- [x] Day 6: secret redaction, CI gate, failure-case tests
 - [ ] Day 7: end-to-end proof from a fresh clone
 
 ## License

@@ -1,5 +1,6 @@
 import argparse, json, sys
-from . import runtime, trace as T
+from . import gate, runtime, trace as T
+from .redact import redact_file
 from .diff import diff, render
 
 def main():
@@ -10,6 +11,16 @@ def main():
     r = sub.add_parser("replay"); r.add_argument("trace"); r.add_argument("--overrides"); r.add_argument("-o", required=True)
     r = sub.add_parser("show"); r.add_argument("trace")
     r = sub.add_parser("diff"); r.add_argument("baseline"); r.add_argument("candidate"); r.add_argument("--json", action="store_true")
+    rec, rep, dif = (sub.choices[n] for n in ("record", "replay", "diff"))
+    rec.add_argument("--redact", action="store_true")
+    for cmd in (rec, rep):
+        cmd.add_argument("--pattern", action="append", default=[])
+    r = sub.add_parser("redact"); r.add_argument("trace"); r.add_argument("--pattern", action="append", default=[])
+    where = r.add_mutually_exclusive_group(); where.add_argument("-o"); where.add_argument("--in-place", action="store_true")
+    dif.add_argument("--fail-on", action="append", default=[], help="drift,loop,tokens,status")
+    dif.add_argument("--max-loop", type=int)
+    dif.add_argument("--max-token-delta", type=float, help="percent")
+    dif.add_argument("--allow-stubbed-fail", action="store_true")
     a = p.parse_args()
 
     if a.cmd == "show":
@@ -19,19 +30,47 @@ def main():
             print(f"{s['seq']:>3} {s['kind']:6} {s['name']:14} {s['source']:8} "
                   f"tok={u.get('input_tokens', 0) + u.get('output_tokens', 0):<5} {T.canon(what)}")
         return 0
+    if a.cmd == "redact":
+        try:
+            text, redactor = redact_file(a.trace, a.o, a.in_place, a.pattern)
+        except (ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if not (a.o or a.in_place):
+            sys.stdout.buffer.write(text.encode("utf-8"))
+        print(redactor.summary(), file=sys.stderr)
+        return 0
     if a.cmd == "diff":
-        d = diff(a.baseline, a.candidate)
+        checks = {c.strip() for v in a.fail_on for c in v.split(",") if c.strip()}
+        if checks - set(gate.CHECKS):
+            p.error(f"unknown --fail-on value(s): {sorted(checks - set(gate.CHECKS))}")
+        if (a.max_loop is not None and "loop" not in checks) or (
+                (a.max_token_delta is not None or a.allow_stubbed_fail) and "tokens" not in checks):
+            p.error("a threshold was given without its --fail-on check")
+        try:
+            d = diff(a.baseline, a.candidate)
+        except (ValueError, OSError, KeyError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2  # not to be confused with a gate failure
+        if checks:
+            d["gate"] = gate.evaluate(d, checks, a.max_loop, a.max_token_delta or 0.0, a.allow_stubbed_fail)
         print(json.dumps(d, indent=2) if a.json else render(d))
-        return 1 if d["first_divergence"] else 0  # same convention as diff(1)
+        if not checks:
+            return 1 if d["first_divergence"] else 0  # same convention as diff(1)
+        if not a.json:
+            print("\nGATE " + ("PASSED" if d["gate"]["passed"] else "FAILED"))
+            for line in d["gate"]["failures"] + d["gate"]["skipped"]:
+                print(f"  {line}")
+        return 0 if d["gate"]["passed"] else 1
     try:
         if a.cmd == "record":
-            status, output, error = runtime.record(a.agent, a.input, a.o)
+            status, output, error = runtime.record(a.agent, a.input, a.o, a.redact, a.pattern)
         else:
             overrides = None
             if a.overrides:
                 with open(a.overrides, encoding="utf-8-sig") as f:
                     overrides = json.load(f)
-            status, output, error = runtime.replay(a.trace, a.o, overrides)
+            status, output, error = runtime.replay(a.trace, a.o, overrides, a.pattern)
     except (ValueError, OSError) as e:  # bad override file, missing trace, existing output
         status, output, error = "invalid", None, str(e)
     print(f"{status}: {error or output}")

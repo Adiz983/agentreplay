@@ -32,7 +32,8 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 class Writer:
-    def __init__(self, path, **header):
+    def __init__(self, path, redactor=None, **header):
+        self.redactor = redactor
         folder = os.path.dirname(os.path.abspath(path))
         if not os.path.isdir(folder):  # a fresh clone has no traces/
             os.makedirs(folder, exist_ok=True)
@@ -40,12 +41,17 @@ class Writer:
         self.emit({"type": "run", "schema": SCHEMA, "run_id": uuid.uuid4().hex, "ts": now(), **header})
 
     def emit(self, row):
+        if self.redactor:  # the single point where anything reaches disk
+            row = self.redactor.row(row)
         self.f.write(canon(row) + "\n")
         self.f.flush()  # keep partial traces after a crash
 
 def load(path):
     with open(path, encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f if line.strip()]
+        lines = [line for line in f if line.strip()]
+    if len(lines) > 1 and not lines[-1].endswith("\n"):  # crashed mid-write
+        lines.pop()
+    rows = [json.loads(line) for line in lines]
     if not rows or rows[0].get("schema") != SCHEMA:
         raise ValueError(f"{path}: not a schema-{SCHEMA} trace")
     end = rows[-1] if rows[-1]["type"] == "end" else {"status": "truncated"}

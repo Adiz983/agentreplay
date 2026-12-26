@@ -2,6 +2,7 @@
 import copy, importlib, json, math, socket, time
 from contextlib import contextmanager
 from . import trace as T
+from .redact import Redactor
 
 class ToolError(Exception): pass
 class Halt(BaseException):  # BaseException so agent `except Exception` can't swallow it
@@ -110,7 +111,8 @@ class Replay(Context):
         if not old or (old["kind"], old["name"]) != (kind, name):
             return "the run took a different path from the recording"
         keys = sorted(k for k in request.keys() | old["request"].keys()
-                      if request.get(k) != old["request"].get(k))
+                      if (self.writer.redactor.scrub(request) if self.writer.redactor else request).get(k)
+                      != old["request"].get(k))
         return f"changed since recording: {', '.join(keys) or 'nothing (already consumed)'}"
 
     def _step(self, kind, name, request, fn=None):
@@ -119,7 +121,8 @@ class Replay(Context):
             request = {**request, **self.changes}
             self.applied.add("llm")
         request = json.loads(T.canon(request))
-        h = T.digest(kind, name, request)
+        redactor = self.writer.redactor  # hash what the trace would store
+        h = T.digest(kind, name, redactor.scrub(request) if redactor else request)
         if seq <= self.start:
             # by position; strictly required before `start`
             rec = self.recorded[seq - 1] if seq <= len(self.recorded) else None
@@ -182,6 +185,8 @@ def execute(ctx, agent_ref, user_input, recorded_end=None):
     if (status == "ok" and isinstance(ctx, Replay) and ctx.start == math.inf
             and len(ctx.steps) < len(ctx.recorded)):
         status, error = "drift", f"agent stopped after {len(ctx.steps)} of {len(ctx.recorded)} recorded steps"
+    if ctx.writer.redactor:
+        output, error = ctx.writer.redactor.scrub([output, error])
     # request hashes can't see nondeterminism applied after the last step, so check the output too
     if (status == "ok" and isinstance(ctx, Replay) and ctx.start == math.inf
             and recorded_end and "output" in recorded_end
@@ -196,16 +201,18 @@ def execute(ctx, agent_ref, user_input, recorded_end=None):
     ctx.writer.f.close()
     return status, output, error
 
-def record(agent_ref, user_input, path):
+def record(agent_ref, user_input, path, redact=False, patterns=()):
     mod = importlib.import_module(agent_ref.split(":")[0])
-    writer = T.Writer(path, agent=agent_ref, input=user_input, mode="record")
+    redactor = Redactor(patterns) if redact or patterns else None
+    writer = T.Writer(path, redactor, agent=agent_ref, input=user_input, mode="record")
     return execute(Context(writer, mod.LLM, mod.TOOLS), agent_ref, user_input)
 
-def replay(source, path, overrides=None):
+def replay(source, path, overrides=None, patterns=()):
     header, steps, end = T.load(source)
     overrides = {} if overrides is None else overrides
     parse_overrides(overrides)  # fail before creating the output file
-    writer = T.Writer(path, agent=header["agent"], input=header["input"], mode="replay",
+    redactor = Redactor(patterns) if header.get("redacted") or patterns else None
+    writer = T.Writer(path, redactor, agent=header["agent"], input=header["input"], mode="replay",
                       parent_run=header["run_id"], overrides=overrides)
     with no_network():
         return execute(Replay(writer, steps, overrides), header["agent"], header["input"], end)
