@@ -78,12 +78,12 @@ def redact_file(source, out=None, in_place=False, patterns=()):
     r.counts.clear()
     text = "".join(T.canon(r.row(row)) + "\n" for row in rows)
     if out:
-        with open(out, "x", encoding="utf-8") as f:
+        with open(out, "x", encoding="utf-8", newline="\n") as f:
             f.write(text)
     elif in_place:
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(source)), suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             os.replace(tmp, source)  # atomic
         finally:

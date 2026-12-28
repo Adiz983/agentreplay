@@ -37,7 +37,7 @@ class Writer:
         folder = os.path.dirname(os.path.abspath(path))
         if not os.path.isdir(folder):  # a fresh clone has no traces/
             os.makedirs(folder, exist_ok=True)
-        self.f = open(path, "x", encoding="utf-8")  # never overwrite a trace
+        self.f = open(path, "x", encoding="utf-8", newline="\n")  # never overwrite a trace
         self.emit({"type": "run", "schema": SCHEMA, "run_id": uuid.uuid4().hex, "ts": now(), **header})
 
     def emit(self, row):

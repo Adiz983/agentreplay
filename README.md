@@ -4,21 +4,47 @@
 
 Early prototype. Python, standard library only, JSONL traces.
 
+![CI](https://github.com/Adiz983/agentreplay/actions/workflows/ci.yml/badge.svg)
+
+## 60-Second Quickstart
+Python 3.10+. No runtime dependencies, no API key.
+
+    git clone https://github.com/Adiz983/agentreplay.git
+    cd agentreplay
+    python -m venv .venv
+
+Activate it: `.venv\Scripts\activate` on Windows, `source .venv/bin/activate` on macOS/Linux. Then:
+
+    python -m pip install "setuptools>=70.1"
+    python -m pip install --no-build-isolation --no-deps -e .
+    agentreplay --version
+
+    python examples/quickstart_agent.py --mode baseline -o traces/qs-base.jsonl
+    python examples/quickstart_agent.py --mode regression -o traces/qs-bad.jsonl
+    agentreplay redact traces/qs-base.jsonl -o traces/qs-base-clean.jsonl
+    agentreplay redact traces/qs-bad.jsonl -o traces/qs-bad-clean.jsonl
+    agentreplay replay traces/qs-base-clean.jsonl -o traces/qs-replay.jsonl
+    agentreplay replay traces/qs-base-clean.jsonl --from-step 4 --overrides examples/quickstart_override.json -o traces/qs-override.jsonl
+    agentreplay diff traces/qs-base-clean.jsonl traces/qs-bad-clean.jsonl --fail-on drift,loop
+
+The last command **should fail with exit code 1**: the regression adds a retry loop.
+Outputs are never overwritten, so delete `traces/qs-*` before running again.
+Without installing, use `python -m agentreplay` in place of `agentreplay`.
+
+| Command | Purpose | Key options |
+|---|---|---|
+| `agentreplay record MODULE:run --input TEXT -o FILE` | Run an agent live and capture it | `--redact`, `--pattern` |
+| `agentreplay replay TRACE -o FILE` | Re-run offline from the trace | `--overrides FILE`, `--from-step N` (with overrides), `--pattern` |
+| `agentreplay redact TRACE` | Scrub secrets (prints to stdout) | `-o FILE`, `--in-place`, `--pattern` |
+| `agentreplay diff BASE CANDIDATE` | Compare two runs | `--json`, `--fail-on drift,loop,tokens,status`, `--max-loop`, `--max-token-delta`, `--allow-stubbed-fail` |
+
+Run the tests with `python -m unittest discover -s tests -t . -v`.
+
 ## Why
 Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
 and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
 tool call and wrapped nondeterministic value, then serves them back without calling anything live.
 If a change makes a request the recording can't answer, replay stops and names the step. It never invents a response.
-
-## Quickstart (under 30 seconds, no API key, no install)
-Needs Python 3.9+ (developed on 3.14 / Windows and on Linux; 3.9 itself is not yet tested).
-
-    git clone https://github.com/Adiz983/agentreplay.git
-    cd agentreplay
-    py demo.py
-    py -m unittest discover -s tests -t . -v
-
-On macOS or Linux, use `python3` instead of `py`. Expect 25 passing tests.
 
 ## Demo: finding a retry loop
 A sample agent's order lookup times out four times. Replaying with that tool output fixed at step 2
@@ -72,7 +98,7 @@ With a hand-written stub for step 9, the diff was (Day 4 format, final output li
 
 **The token deltas here are not savings.** The stubbed step is estimated (characters / 4) while the baseline
 was counted by the model server. Since Day 5 the diff marks such figures with `~` and warns.
-Traces are not committed, so this run can't be reproduced from a clone; the demo above can.
+Both traces are committed (mock data), so you can run `agentreplay diff traces/ticker-20261222-151441.jsonl traces/d4-stub.jsonl`.
 
 ## Using it
 An agent module exposes `run(ctx, input)`, `LLM(request) -> {text, tool_call, usage}` and `TOOLS`,
@@ -103,7 +129,7 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         25 tests
+    tests/         28 tests
 
 ## Current limits
 - Sequential, non-streaming calls; one tool call per model reply.
@@ -116,7 +142,7 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 - [x] Days 1-4: capture, offline replay, live adapter, determinism checks, overrides
 - [x] Day 5: flag estimated tokens, align inserted/removed steps, changed arguments, `--json` tests
 - [x] Day 6: secret redaction, CI gate, failure-case tests
-- [ ] Day 7: end-to-end proof from a fresh clone
+- [x] Day 7: packaging, quickstart, CI
 
 ## License
 MIT

@@ -1,0 +1,35 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests
+        run: python -m unittest discover -s tests -t . -v
+      - name: Install
+        run: |
+          python -m pip install "setuptools>=70.1"
+          python -m pip install --no-build-isolation --no-deps -e .
+          agentreplay --version
+      - name: Smoke test the CI gate
+        run: |
+          base=traces/ticker-20261222-151441.jsonl
+          agentreplay redact "$base" > /dev/null
+          agentreplay diff "$base" "$base" --fail-on drift,loop,status
+          rc=0
+          agentreplay diff "$base" traces/d4-stub.jsonl --fail-on drift || rc=$?
+          test "$rc" -eq 1

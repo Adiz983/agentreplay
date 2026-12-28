@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentreplay"
+version = "0.1.0"
+description = "Zero-dependency deterministic trace replay, step override, secret redaction, and CI diffing for multi-step AI agents."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+agentreplay = "agentreplay.__main__:main"
+
+[tool.setuptools]
+packages = ["agentreplay", "agentreplay.adapters"]

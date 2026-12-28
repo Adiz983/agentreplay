@@ -1,6 +1,9 @@
 # Traces hold raw prompts, model output and tool data
-traces/
 *.jsonl
+traces/*
+# Reviewed mock-data fixtures used by CI
+!traces/ticker-20261222-151441.jsonl
+!traces/d4-stub.jsonl
 # Secrets
 .env
 .env.*
@@ -10,7 +13,11 @@ paste.txt
 steps.txt
 audit.txt
 /fix*.json
-# Python
+# Python and build output
 __pycache__/
 *.py[cod]
 .venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/

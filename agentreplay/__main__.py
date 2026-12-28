@@ -1,11 +1,13 @@
-import argparse, json, sys
-from . import gate, runtime, trace as T
+import argparse, json, os, sys
+from . import __version__, gate, runtime, trace as T
 from .redact import redact_file
 from .diff import diff, render
 
-def main():
-    sys.stdout.reconfigure(errors="replace")  # model text vs. Windows encodings
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # model text vs. Windows encodings
     p = argparse.ArgumentParser(prog="agentreplay")
+    p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record"); r.add_argument("agent"); r.add_argument("--input", required=True); r.add_argument("-o", required=True)
     r = sub.add_parser("replay"); r.add_argument("trace"); r.add_argument("--overrides"); r.add_argument("-o", required=True)
@@ -21,7 +23,10 @@ def main():
     dif.add_argument("--max-loop", type=int)
     dif.add_argument("--max-token-delta", type=float, help="percent")
     dif.add_argument("--allow-stubbed-fail", action="store_true")
-    a = p.parse_args()
+    rep.add_argument("--from-step", type=int, help="earliest step the --overrides may change")
+    a = p.parse_args(argv)
+    if a.cmd in ("record", "replay") and os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())  # the console script, unlike -m, omits it; agents live there
 
     if a.cmd == "show":
         for s in T.load(a.trace)[1]:
@@ -70,10 +75,13 @@ def main():
             if a.overrides:
                 with open(a.overrides, encoding="utf-8-sig") as f:
                     overrides = json.load(f)
+            if a.from_step is not None:
+                overrides = {**(overrides or {}), "from_step": a.from_step}
             status, output, error = runtime.replay(a.trace, a.o, overrides, a.pattern)
     except (ValueError, OSError) as e:  # bad override file, missing trace, existing output
         status, output, error = "invalid", None, str(e)
     print(f"{status}: {error or output}")
     return 0 if status == "ok" else 2
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
