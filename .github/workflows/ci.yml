@@ -33,3 +33,12 @@ jobs:
           rc=0
           agentreplay diff "$base" traces/d4-stub.jsonl --fail-on drift || rc=$?
           test "$rc" -eq 1
+      - name: Smoke test policy gates
+        run: |
+          python examples/quickstart_agent.py --mode baseline -o traces/ci-base.jsonl
+          python examples/quickstart_agent.py --mode regression -o traces/ci-bad.jsonl
+          agentreplay validate traces/ci-bad.jsonl
+          agentreplay diff traces/ci-base.jsonl traces/ci-base.jsonl --policy examples/policy.json
+          rc=0
+          agentreplay diff traces/ci-base.jsonl traces/ci-bad.jsonl --policy examples/policy.json || rc=$?
+          test "$rc" -eq 1

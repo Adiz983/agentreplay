@@ -2,6 +2,7 @@
 import os, re, tempfile
 from collections import Counter
 from . import trace as T
+from .files import AtomicFile, lock
 
 BUILTIN = [
     ("BEARER", r"(?i)(\bbearer\s+)(?=[\w.~+/=-]*\d|[\w.~+/=-]{20,})[\w.~+/=-]{8,}"),
@@ -12,6 +13,7 @@ BUILTIN = [
 ]
 SENSITIVE = ("api_key", "apikey", "api-key", "authorization", "token", "secret", "password", "credential")
 DONE = re.compile(r"(?i)(bearer )?\[REDACTED:[A-Z_]+\]")
+PLACEHOLDER = re.compile(r"(\[REDACTED:[A-Z_]+\])")
 
 class Redactor:
     def __init__(self, patterns=()):
@@ -29,12 +31,16 @@ class Redactor:
                 s = s.replace(value, "[REDACTED:SECRET_FIELD]")
         for tag, rx in self.rules:
             keep = r"\g<1>" if tag == "BEARER" else ""
-            s, n = rx.subn(lambda m: m.expand(keep) + f"[REDACTED:{tag}]", s)
-            if n:
-                self.counts[tag] += n
+            parts = PLACEHOLDER.split(s)  # never rewrite a placeholder, so redaction is idempotent
+            for i in range(0, len(parts), 2):
+                parts[i], n = rx.subn(lambda m: m.expand(keep) + f"[REDACTED:{tag}]", parts[i])
+                if n:
+                    self.counts[tag] += n
+            s = "".join(parts)
         return s
 
     def scrub(self, obj, secret=False):
+        """secret: False, "str" (redact strings) or "all" (numbers too)."""
         if isinstance(obj, str):
             if not secret:
                 return self.text(obj)
@@ -44,13 +50,21 @@ class Redactor:
                 self.known.add(obj)
             self.counts["SECRET_FIELD"] += 1
             return "[REDACTED:SECRET_FIELD]"
+        if secret == "all" and type(obj) in (int, float):
+            self.counts["SECRET_FIELD"] += 1
+            return "[REDACTED:SECRET_FIELD]"
         if isinstance(obj, list):
             return [self.scrub(v, secret) for v in obj]
         if isinstance(obj, dict):
             if obj.get("type") in ("object", "string", "array", "integer", "number", "boolean"):
                 secret = False  # a tool's JSON schema, not a secret value
-            return {self.text(k): self.scrub(v, secret or any(w in k.lower() for w in SENSITIVE))
-                    for k, v in obj.items()}
+            out = {}
+            for k, v in obj.items():
+                flag = secret
+                if any(w in k.lower() for w in SENSITIVE):  # "...tokens" are counts, so keep numbers
+                    flag = secret or ("str" if k.lower().endswith("tokens") else "all")
+                out[self.text(k)] = self.scrub(v, flag)
+            return out
         return obj
 
     def row(self, row):
@@ -70,23 +84,30 @@ class Redactor:
 
 def redact_file(source, out=None, in_place=False, patterns=()):
     """Returns (jsonl_text, redactor); writes to `out` or over `source` if asked."""
+    if in_place:
+        with lock(os.path.abspath(source)):
+            text, r = _redact(source, patterns)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(source)), suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+                os.replace(tmp, source)  # atomic
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+        return text, r
+    text, r = _redact(source, patterns)
+    if out:
+        f = AtomicFile(out)
+        f.write(text)
+        f.close()
+    return text, r
+
+def _redact(source, patterns):
     header, steps, end = T.load(source)
     rows = [header, *steps] + ([end] if end.get("type") == "end" else [])
     r = Redactor(patterns)
     for row in rows:
         r.scrub(row)  # first pass learns secret values, so earlier copies are caught too
     r.counts.clear()
-    text = "".join(T.canon(r.row(row)) + "\n" for row in rows)
-    if out:
-        with open(out, "x", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-    elif in_place:
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(source)), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-            os.replace(tmp, source)  # atomic
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-    return text, r
+    return "".join(T.canon(r.row(row)) + "\n" for row in rows), r

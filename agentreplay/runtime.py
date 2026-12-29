@@ -201,7 +201,16 @@ def execute(ctx, agent_ref, user_input, recorded_end=None):
     ctx.writer.f.close()
     return status, output, error
 
+def normalize_ref(ref):
+    """Accept path-style references from either OS; traces store the dotted form."""
+    module, sep, func = ref.rpartition(":")
+    if not (sep and module and func):
+        raise ValueError(f"agent must look like module:function, got {ref!r}")
+    module = module.replace("\\", "/").removeprefix("./").removesuffix(".py").replace("/", ".")
+    return f"{module}:{func}"
+
 def record(agent_ref, user_input, path, redact=False, patterns=()):
+    agent_ref = normalize_ref(agent_ref)
     mod = importlib.import_module(agent_ref.split(":")[0])
     redactor = Redactor(patterns) if redact or patterns else None
     writer = T.Writer(path, redactor, agent=agent_ref, input=user_input, mode="record")
@@ -209,6 +218,8 @@ def record(agent_ref, user_input, path, redact=False, patterns=()):
 
 def replay(source, path, overrides=None, patterns=()):
     header, steps, end = T.load(source)
+    if not all(isinstance(header.get(k), str) for k in ("agent", "input", "run_id")):
+        raise T.SchemaError(f"{source}: header needs string 'agent', 'input' and 'run_id' to replay")
     overrides = {} if overrides is None else overrides
     parse_overrides(overrides)  # fail before creating the output file
     redactor = Redactor(patterns) if header.get("redacted") or patterns else None
