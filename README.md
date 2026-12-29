@@ -40,6 +40,22 @@ Without installing, use `python -m agentreplay` in place of `agentreplay`.
 
 Run the tests with `python -m unittest discover -s tests -t . -v`.
 
+## Policy gates
+    agentreplay diff BASE CANDIDATE --fail-on drift,loop --policy examples/policy.json
+    agentreplay validate TRACE
+
+Policy keys (all optional, checked on the candidate): `max_tool_calls`, `tool_budgets`, `max_tokens` (input + output,
+whole run), `max_cost_usd`, `max_latency_ms`, `max_step_latency_ms`, `forbidden_tools`, `forbidden_sequences`
+(consecutive tool calls). An unfinished candidate always fails.
+
+Exit codes: **0** pass, **1** gate failed (without a gate: runs differ), **2** usage, file or schema error.
+A check that can't be measured because of stubbed or replayed steps prints `NOT CHECKED` and does not fail,
+so read the report: replayed traces have no latency.
+
+Traces carry `schema_version: 1` (v0.1.0 traces still load). A trace is written to `FILE.partial` and renamed when
+finished, so `FILE` is never half-written; a crash leaves the `.partial`. `FILE.lock` sidecars hold advisory locks,
+which only agentreplay processes honor.
+
 ## Why
 Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
 and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
@@ -129,7 +145,7 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         28 tests
+    tests/         35 tests
 
 ## Current limits
 - Sequential, non-streaming calls; one tool call per model reply.

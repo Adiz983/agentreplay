@@ -6,7 +6,7 @@ from agentreplay import runtime, trace as T
 def child(source, out):
     header = T.load(source)[0]
     agent = importlib.import_module(header["agent"].split(":")[0])
-    live, effects, target = [], [], os.path.abspath(out)
+    live, effects, target = [], [], os.path.realpath(out)
 
     def forbidden(*a, **k):
         live.append(1)
@@ -18,10 +18,13 @@ def child(source, out):
 
     def audit(event, args):
         bad = event in ("socket.connect", "subprocess.Popen", "os.system", "os.remove", "os.rename", "os.mkdir")
+        own = {target, target + ".lock", target + ".partial"}  # the replay's own output
+        if event == "os.rename" and os.path.abspath(os.fsdecode(args[1])) == target:
+            bad = os.path.abspath(os.fsdecode(args[0])) != target + ".partial"
         if event == "open" and not isinstance(args[0], int):
             path, mode, flags = args
             writing = any(c in mode for c in "wax+") if mode else flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
-            bad = bool(writing) and os.path.abspath(os.fsdecode(path)) != target
+            bad = bool(writing) and os.path.abspath(os.fsdecode(path)) not in own
         if bad:
             effects.append(f"{event} {args[0]!r}")
             raise runtime.Halt(f"side effect during replay: {event}")

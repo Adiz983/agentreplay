@@ -1,0 +1,8 @@
+{
+  "max_tool_calls": 3,
+  "tool_budgets": {"fetch_metric": 1},
+  "max_tokens": 600,
+  "max_cost_usd": 0.0025,
+  "forbidden_tools": ["delete_record"],
+  "forbidden_sequences": [["fetch_metric", "fetch_metric"]]
+}
