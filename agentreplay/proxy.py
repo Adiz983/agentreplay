@@ -1,5 +1,5 @@
 """Local recording reverse proxy. Binds to 127.0.0.1; request headers are never written to the trace."""
-import json, sys, threading, time, urllib.error, urllib.request
+import json, socketserver, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .adapters import wire
 
@@ -10,11 +10,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a):  # a redirect could carry the API key elsewhere
         return None
 
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind also calls socket.getfqdn(), which can stall for a long time on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 def serve(upstream, out, port=8765, redact=True, patterns=(), max_calls=None):
     upstream = upstream.rstrip("/").removesuffix("/v1")
     if not upstream.startswith(("http://", "https://")):
         raise ValueError("--upstream must start with http:// or https://")
-    server = ThreadingHTTPServer(("127.0.0.1", port), None)
+    server = LocalServer(("127.0.0.1", port), None)
     server.daemon_threads = False  # let in-flight calls finish
     builder = wire.Builder(out, redact, patterns, "proxy", "proxy")
     opener, guard, count = urllib.request.build_opener(_NoRedirect), threading.Lock(), [0]

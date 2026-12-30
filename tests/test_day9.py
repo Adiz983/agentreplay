@@ -1,5 +1,7 @@
 import json, os, subprocess, sys, tempfile, unittest
+from unittest import mock
 from agentreplay import trace
+from agentreplay.proxy import LocalServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -70,6 +72,10 @@ class Day9(unittest.TestCase):
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertNotIn("Traceback", p.stderr)
                 self.assertFalse(os.path.exists(self.p(f"out{i}")))
+
+    def test_server_starts_without_a_hostname_lookup(self):
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("slow DNS lookup")):
+            LocalServer(("127.0.0.1", 0), None).server_close()
 
     def test_proxy_records_redacts_and_replays(self):
         out = self.p("proxy.jsonl")

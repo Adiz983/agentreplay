@@ -3,9 +3,12 @@
     python examples/smoke_record.py [OUTPUT.jsonl]
 """
 import json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from agentreplay.proxy import LocalServer
+
 KEY = "sk-" + "fake0123" * 3
 with open(os.path.join(ROOT, "examples", "logs", "openai.json")) as f:
     LOG = json.load(f)
@@ -28,7 +31,7 @@ def free_port():
         return s.getsockname()[1]
 
 def main(out):
-    fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    fake = LocalServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     port = free_port()
     proxy = subprocess.Popen([sys.executable, "-m", "agentreplay", "record", "--proxy", "--upstream",
@@ -36,18 +39,20 @@ def main(out):
                               "-o", out], cwd=ROOT)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # ignore system proxies
     try:
+        deadline = time.monotonic() + 30
+        while True:  # wait until the proxy is listening
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                if proxy.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("the proxy did not start")
+                time.sleep(0.1)
         for entry in LOG:
             req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
                                          json.dumps(entry["request"]).encode(),
                                          {"Content-Type": "application/json", "Authorization": f"Bearer {KEY}"})
-            for attempt in range(50):
-                try:
-                    opener.open(req, timeout=10).read()
-                    break
-                except urllib.error.URLError:
-                    if proxy.poll() is not None or attempt == 49:
-                        raise
-                    time.sleep(0.1)  # proxy still starting
+            opener.open(req, timeout=10).read()
         code = proxy.wait(timeout=20)
     finally:
         if proxy.poll() is None:

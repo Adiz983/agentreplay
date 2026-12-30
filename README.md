@@ -169,7 +169,7 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         40 tests
+    tests/         41 tests
 
 ## Current limits
 - Sequential, non-streaming calls. Agent-code mode takes one tool call per model reply; proxy and import accept several.
