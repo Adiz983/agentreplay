@@ -1,0 +1,12 @@
+[
+ {"latency_ms": 420,
+  "request": {"model": "gpt-4o-mini", "messages": [{"role": "system", "content": "Use tools."}, {"role": "user", "content": "Weather in Seattle?"}],
+              "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]},
+  "response": {"choices": [{"message": {"content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Seattle\"}"}}]}}],
+               "usage": {"prompt_tokens": 50, "completion_tokens": 15}}},
+ {"latency_ms": 380,
+  "request": {"model": "gpt-4o-mini", "messages": [{"role": "system", "content": "Use tools."}, {"role": "user", "content": "Weather in Seattle?"},
+              {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Seattle\"}"}}]},
+              {"role": "tool", "tool_call_id": "c1", "content": "rain"}]},
+  "response": {"choices": [{"message": {"content": "Rain in Seattle."}}], "usage": {"prompt_tokens": 80, "completion_tokens": 6}}}
+]

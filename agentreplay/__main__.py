@@ -2,6 +2,8 @@ import argparse, json, os, sys
 from . import __version__, gate, runtime, trace as T
 from .redact import redact_file
 from .diff import diff, render
+from .adapters.importer import import_log
+from .proxy import serve
 from .policy import check, load_policy
 
 def main(argv=None) -> int:
@@ -10,7 +12,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="agentreplay")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("record"); r.add_argument("agent"); r.add_argument("--input", required=True); r.add_argument("-o", required=True)
+    r = sub.add_parser("record"); r.add_argument("agent", nargs="?"); r.add_argument("--input"); r.add_argument("-o", required=True)
     r = sub.add_parser("replay"); r.add_argument("trace"); r.add_argument("--overrides"); r.add_argument("-o", required=True)
     r = sub.add_parser("show"); r.add_argument("trace")
     r = sub.add_parser("diff"); r.add_argument("baseline"); r.add_argument("candidate"); r.add_argument("--json", action="store_true")
@@ -28,7 +30,42 @@ def main(argv=None) -> int:
     dif.epilog = "exit codes: 0 pass, 1 gate failed (or, without a gate, runs differ), 2 usage, file or schema error"
     sub.add_parser("validate", help="check a trace against the schema").add_argument("trace")
     rep.add_argument("--from-step", type=int, help="earliest step the --overrides may change")
+    rec.add_argument("--proxy", action="store_true", help="record through a local HTTP proxy")
+    rec.add_argument("--upstream", help="e.g. http://localhost:1234 or https://api.openai.com")
+    rec.add_argument("--port", type=int, default=8765)
+    rec.add_argument("--max-calls", type=int, help="stop after N model calls")
+    rec.epilog = ("examples:  agentreplay record MODULE:run --input TEXT -o a.jsonl  |  "
+                  "agentreplay record --proxy --upstream http://localhost:1234 -o a.jsonl")
+    imp = sub.add_parser("import", help="convert API logs into a trace",
+                         epilog="example: agentreplay import log.json --format openai -o a.jsonl")
+    imp.add_argument("log"); imp.add_argument("-o", required=True)
+    imp.add_argument("--format", required=True, choices=("openai", "anthropic", "jsonl-map"))
+    imp.add_argument("--map", action="append", default=[], help="jsonl-map only: field=dotted.path")
+    imp.add_argument("--pattern", action="append", default=[])
+    for cmd in (rec, imp):
+        cmd.add_argument("--redact-on-write", action=argparse.BooleanOptionalAction, default=True,
+                         help="for import and --proxy (default: on)")
+        cmd.add_argument("--prices", help="JSON file of model rates")
     a = p.parse_args(argv)
+    if a.cmd == "record":
+        if a.proxy and (not a.upstream or a.agent or a.input):
+            p.error("--proxy needs --upstream and takes no agent or --input")
+        if not a.proxy and not (a.agent and a.input is not None):
+            p.error("record needs MODULE:run and --input (or --proxy --upstream URL)")
+    if a.cmd == "import" or (a.cmd == "record" and a.proxy):
+        try:
+            if a.prices:
+                T.load_prices(a.prices)
+            if a.cmd == "import":
+                n = import_log(a.log, a.o, a.format, a.map, a.redact_on_write, a.pattern)
+                print(f"imported {n} steps -> {a.o}")
+            else:
+                n = serve(a.upstream, a.o, a.port, a.redact_on_write, a.pattern, a.max_calls)
+                print(f"saved {n} model calls -> {a.o}")
+        except (ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        return 0 if n else 2
     if a.cmd in ("record", "replay") and os.getcwd() not in sys.path:
         sys.path.insert(0, os.getcwd())  # the console script, unlike -m, omits it; agents live there
 
@@ -97,6 +134,9 @@ def main(argv=None) -> int:
                     overrides = json.load(f)
             if a.from_step is not None:
                 overrides = {**(overrides or {}), "from_step": a.from_step}
+            if overrides and T.load(a.trace)[0]["agent"] == "agentreplay.adapters.wire:run":
+                print("note: this trace has no agent code, so an override does not change later requests",
+                      file=sys.stderr)
             status, output, error = runtime.replay(a.trace, a.o, overrides, a.pattern)
     except (ValueError, OSError) as e:  # bad override file, missing trace, existing output
         status, output, error = "invalid", None, str(e)

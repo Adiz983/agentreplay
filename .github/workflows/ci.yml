@@ -42,3 +42,9 @@ jobs:
           rc=0
           agentreplay diff traces/ci-base.jsonl traces/ci-bad.jsonl --policy examples/policy.json || rc=$?
           test "$rc" -eq 1
+      - name: Smoke test import and proxy
+        run: |
+          agentreplay import examples/logs/openai.json --format openai -o traces/ci-import.jsonl
+          agentreplay diff traces/ci-import.jsonl traces/ci-import.jsonl --policy examples/policy.json
+          python examples/smoke_record.py traces/ci-proxy.jsonl
+          agentreplay validate traces/ci-proxy.jsonl

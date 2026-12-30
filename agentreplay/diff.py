@@ -32,7 +32,7 @@ def _changed(a, b):
               if k != "args" and a["request"].get(k) != b["request"].get(k)]
     x, y = (s["response"].get("value") for s in (a, b))
     if a["kind"] == "llm" and isinstance(x, dict) and isinstance(y, dict):
-        fields += [f"response.{k}" for k in ("text", "tool_call") if x.get(k) != y.get(k)]
+        fields += [f"response.{k}" for k in ("text", "tool_call", "tool_calls") if x.get(k) != y.get(k)]
     elif a["response"] != b["response"]:
         fields.append("response")
     if not args and not fields:

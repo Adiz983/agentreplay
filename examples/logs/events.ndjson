@@ -1,0 +1,2 @@
+{"kind": "llm", "attributes": {"gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 50, "gen_ai.usage.output_tokens": 15}, "in": "Weather in Seattle?", "out": "calling tool"}
+{"kind": "tool", "tool": "get_weather", "in": {"city": "Seattle"}, "out": "rain"}

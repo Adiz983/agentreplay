@@ -24,10 +24,23 @@ def cost(model, usage):
     if model not in PRICES or not usage:
         return None  # unknown is not zero
     i, c, o = PRICES[model]
+    if usage.get("cache_write_tokens"):
+        return None  # cache writes are billed differently and have no rate here
     cached = usage.get("cached_input_tokens", 0)
     if cached and c is None:
         return None
     return ((usage["input_tokens"] - cached) * i + cached * (c or 0) + usage["output_tokens"] * o) / 1e6
+
+def load_prices(path):
+    """JSON: {"model": [input, cached_input_or_null, output]} in USD per 1M tokens."""
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    number = lambda v: type(v) in (int, float) and v >= 0
+    if not isinstance(data, dict) or not all(
+            isinstance(v, list) and len(v) == 3 and number(v[0]) and number(v[2])
+            and (v[1] is None or number(v[1])) for v in data.values()):
+        raise ValueError('prices must look like {"model": [input, cached_or_null, output]}')
+    PRICES.update({k: tuple(v) for k, v in data.items()})
 
 def now():
     return datetime.now(timezone.utc).isoformat()
