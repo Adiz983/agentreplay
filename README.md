@@ -56,6 +56,30 @@ Traces carry `schema_version: 1` (v0.1.0 traces still load). A trace is written 
 finished, so `FILE` is never half-written; a crash leaves the `.partial`. `FILE.lock` sidecars hold advisory locks,
 which only agentreplay processes honor.
 
+## Capture without changing your agent
+Point any OpenAI- or Anthropic-compatible client at the recording proxy, with streaming off:
+
+    agentreplay record --proxy --upstream http://localhost:1234 -o traces/run.jsonl
+
+Then set the client's base URL to `http://127.0.0.1:8765/v1` (Anthropic SDKs: `http://127.0.0.1:8765`)
+and press Ctrl+C when done. Upstream examples: `http://localhost:11434` (Ollama), `https://api.openai.com`,
+`https://api.anthropic.com`. Try it with no model or key: `python examples/smoke_record.py traces/smoke.jsonl`
+
+Or convert logs you already have:
+
+    agentreplay import examples/logs/openai.json --format openai -o traces/openai.jsonl
+    agentreplay import examples/logs/anthropic.json --format anthropic -o traces/anthropic.jsonl
+    agentreplay import examples/logs/events.ndjson --format jsonl-map -o traces/events.jsonl --map type=kind --map name=tool --map input=in --map output=out --map model=attributes.gen_ai.request.model --map input_tokens=attributes.gen_ai.usage.input_tokens --map output_tokens=attributes.gen_ai.usage.output_tokens
+
+`openai` and `anthropic` take a JSON array or JSON Lines of `{"request": ..., "response": ..., "latency_ms": ...}`.
+`jsonl-map` takes flat events (not raw OTLP exports); events whose type is not `llm` or `tool` are skipped.
+Imports and the proxy redact by default (`--no-redact-on-write` to disable). Request headers are never stored.
+Add rates for unpriced models with `--prices FILE`: `{"model": [input, cached_or_null, output]}` per 1M tokens.
+
+**What replay means here:** these traces hold no agent code. Replay re-issues the logged requests to check and
+re-serve the log, and overrides do not change later requests. Use `ctx.llm` / `ctx.tool` for what-if replay.
+To catch regressions, diff two captured runs.
+
 ## Why
 Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
 and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
@@ -145,10 +169,10 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         35 tests
+    tests/         40 tests
 
 ## Current limits
-- Sequential, non-streaming calls; one tool call per model reply.
+- Sequential, non-streaming calls. Agent-code mode takes one tool call per model reply; proxy and import accept several.
 - **Traces are plain text. Redaction is opt-in and best-effort: it misses unknown secret formats and does not remove personal data.**
 - The replay network and side-effect checks are test aids, not a security sandbox.
 - Diff alignment is heuristic: repeated identical steps can be paired in more than one way.
