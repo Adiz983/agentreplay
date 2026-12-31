@@ -3,8 +3,8 @@ from . import wire
 
 FIELDS = ("type", "name", "model", "input", "output", "input_tokens", "output_tokens", "latency_ms")
 
-def load_log(path):
-    """A JSON array, a single object, or one JSON object per line."""
+def read_json(path):
+    """One JSON document, or one per line."""
     with open(path, encoding="utf-8-sig") as f:
         text = f.read()
     try:
@@ -17,6 +17,10 @@ def load_log(path):
                     data.append(json.loads(line))
                 except json.JSONDecodeError as e:
                     raise ValueError(f"{path}:{n}: invalid JSON ({e.msg})") from None
+    return data
+
+def load_log(path):
+    data = read_json(path)
     rows = data if isinstance(data, list) else [data]
     if not rows or not all(isinstance(r, dict) for r in rows):
         raise ValueError(f"{path}: expected one or more JSON objects")
@@ -35,7 +39,46 @@ def _get(obj, path):
             return _get(obj[head], ".".join(parts[i:]))
     return None
 
+def mcp_calls(source):
+    """Pair JSON-RPC `tools/call` requests with responses, batched or not, in request order."""
+    def flat(x):
+        return [m for item in x for m in flat(item)] if isinstance(x, list) else [x]
+    calls, waiting = [], {}
+    for n, msg in enumerate(flat(read_json(source)), 1):
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+            raise ValueError(f"{source}: message {n} is not JSON-RPC 2.0")
+        key = json.dumps(msg.get("id"))
+        if msg.get("method") == "tools/call":
+            params = msg.get("params")
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str) or "id" not in msg:
+                raise ValueError(f"{source}: message {n}: tools/call needs an id and params.name")
+            call = {"name": params["name"], "args": wire._args(params.get("arguments") or {}),
+                    "response": {"ok": False, "error": "no response captured"}}
+            calls.append(call)
+            waiting.setdefault(key, []).append(call)
+        elif "method" not in msg and waiting.get(key):
+            result, error = msg.get("result"), msg.get("error")
+            if error is not None:
+                response = {"ok": False, "error": json.dumps(error, sort_keys=True)}
+            elif isinstance(result, dict) and result.get("isError"):
+                response = {"ok": False, "error": wire._text(result.get("content")) or "tool error"}
+            else:
+                response = {"ok": True, "value": result}
+            waiting[key].pop(0)["response"] = response
+    if not calls:
+        raise ValueError(f"{source}: no tools/call requests found")
+    return calls
+
 def import_log(source, out, fmt, mapping=(), redact=True, patterns=()):
+    if fmt == "mcp":
+        if mapping:
+            raise ValueError("--map needs --format jsonl-map")
+        calls = mcp_calls(source)
+        b = wire.Builder(out, redact, patterns, "import", fmt)
+        for c in calls:
+            b.step("tool", c["name"], {"args": c["args"]}, c["response"], None)
+        b.finish()
+        return b.seq
     rows = load_log(source)
     paths = {k: k for k in FIELDS}
     for item in mapping:

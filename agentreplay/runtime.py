@@ -40,6 +40,24 @@ def parse_overrides(o):
         raise ValueError(f"override step(s) {early} come before from_step {start}")
     return start, outputs, stubs
 
+def _llm_stub(seq, value):
+    keys = {"text", "tool_call", "tool_calls"}
+    if not (isinstance(value, dict) and value.keys() & keys and value.keys() <= keys | {"usage"}):
+        raise Invalid(f"step {seq}: an llm stub needs 'text', 'tool_call' and/or 'tool_calls'")
+    value = {"text": "", "tool_call": None, **value}
+    if "tool_calls" in value:
+        calls = value["tool_calls"]
+        if not (isinstance(calls, list) and calls and all(
+                isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("args"), dict)
+                for c in calls)):
+            raise Invalid(f"step {seq}: 'tool_calls' must be a non-empty list of {{name, args}}")
+        if value["tool_call"] not in (None, calls[0]):
+            raise Invalid(f"step {seq}: 'tool_call' must equal the first of 'tool_calls'")
+        value["tool_call"] = calls[0]
+        if len(calls) == 1:
+            del value["tool_calls"]
+    return value
+
 class Context:
     def __init__(self, writer, llm, tools):
         self.writer, self._llm, self._tools, self.steps = writer, llm, tools, []
@@ -141,10 +159,7 @@ class Replay(Context):
         elif seq in self.stubs:
             value = self.stubs[seq]
             if kind == "llm":
-                if not (isinstance(value, dict) and value.keys() & {"text", "tool_call"}
-                        and value.keys() <= {"text", "tool_call", "usage"}):
-                    raise Invalid(f"step {seq}: an llm stub needs 'text' and/or 'tool_call'")
-                value = {"text": "", "tool_call": None, **value}
+                value = _llm_stub(seq, value)
                 if "usage" not in value:
                     size = lambda x: max(1, len(T.canon(x)) // 4)
                     value["usage"] = {"input_tokens": size(request), "output_tokens": size(value),

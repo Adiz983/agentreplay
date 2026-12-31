@@ -6,16 +6,19 @@ AGENTREPLAY_API_KEY, or OPENAI_API_KEY (sent to api.openai.com only).
 import json, os, urllib.error, urllib.parse, urllib.request
 
 def _messages(request):
-    out, n = [{"role": "system", "content": request["system"]}], 0
+    out, n, waiting = [{"role": "system", "content": request["system"]}], 0, []
     for m in request["messages"]:
-        if m.get("tool_call"):
-            n += 1  # positional IDs keep random provider IDs out of the trace
-            call = m["tool_call"]
-            out.append({"role": "assistant", "content": None, "tool_calls": [{
-                "id": f"call_{n}", "type": "function",
-                "function": {"name": call["name"], "arguments": json.dumps(call["args"])}}]})
-        elif m["role"] == "tool":
-            out.append({"role": "tool", "tool_call_id": f"call_{n}", "content": json.dumps(m["content"])})
+        calls = m.get("tool_calls") or ([m["tool_call"]] if m.get("tool_call") else [])
+        if calls:
+            sent = []
+            for call in calls:
+                n += 1  # positional IDs keep random provider IDs out of the trace
+                waiting.append(f"call_{n}")
+                sent.append({"id": f"call_{n}", "type": "function",
+                             "function": {"name": call["name"], "arguments": json.dumps(call["args"])}})
+            out.append({"role": "assistant", "content": None, "tool_calls": sent})
+        elif m["role"] == "tool":  # results follow in the order the calls were made
+            out.append({"role": "tool", "tool_call_id": waiting.pop(0), "content": json.dumps(m["content"])})
         else:
             out.append({"role": m["role"], "content": m["content"]})
     return out
@@ -48,15 +51,14 @@ def LLM(request):
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
     message = data["choices"][0]["message"]
-    calls = message.get("tool_calls") or []
-    if len(calls) > 1:
-        raise RuntimeError(f"model returned {len(calls)} tool calls; only 1 is supported")
-    call = None
-    if calls:
-        fn = calls[0]["function"]
-        call = {"name": fn["name"], "args": json.loads(fn["arguments"] or "{}")}
-    if not call and not (message.get("content") or "").strip():
+    calls = [{"name": c["function"]["name"], "args": json.loads(c["function"]["arguments"] or "{}")}
+             for c in message.get("tool_calls") or []]
+    if not calls and not (message.get("content") or "").strip():
         thinking = message.get("reasoning_content") or message.get("reasoning") or ""
         raise RuntimeError(f"empty reply, finish_reason={data['choices'][0].get('finish_reason')}, "
                            f"reasoning tail: {thinking[-500:]!r}")
-    return {"text": message.get("content") or "", "tool_call": call, "usage": _usage(data.get("usage"))}
+    reply = {"text": message.get("content") or "", "tool_call": calls[0] if calls else None,
+             "usage": _usage(data.get("usage"))}
+    if len(calls) > 1:  # single-call replies keep their old shape, so old traces are unchanged
+        reply["tool_calls"] = calls
+    return reply

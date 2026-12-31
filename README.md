@@ -80,6 +80,13 @@ Add rates for unpriced models with `--prices FILE`: `{"model": [input, cached_or
 re-serve the log, and overrides do not change later requests. Use `ctx.llm` / `ctx.tool` for what-if replay.
 To catch regressions, diff two captured runs.
 
+Batched or single MCP `tools/call` JSON-RPC messages can be imported too (`--format mcp`). This converts a log;
+it is not a live MCP proxy. JSON-RPC batching was dropped from MCP in the 2025-06-18 revision, so batches are for older logs.
+
+    agentreplay import examples/logs/mcp.json --format mcp -o traces/mcp.jsonl
+
+Agents handle parallel calls with `reply.get("tool_calls")` (present only when there are two or more).
+
 ## Why
 Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
 and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
@@ -169,10 +176,10 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         41 tests
+    tests/         47 tests
 
 ## Current limits
-- Sequential, non-streaming calls. Agent-code mode takes one tool call per model reply; proxy and import accept several.
+- Sequential, non-streaming calls. Several tool calls in one reply are supported and run one at a time, in the model's order.
 - **Traces are plain text. Redaction is opt-in and best-effort: it misses unknown secret formats and does not remove personal data.**
 - The replay network and side-effect checks are test aids, not a security sandbox.
 - Diff alignment is heuristic: repeated identical steps can be paired in more than one way.
