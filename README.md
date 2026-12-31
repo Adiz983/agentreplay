@@ -57,7 +57,7 @@ finished, so `FILE` is never half-written; a crash leaves the `.partial`. `FILE.
 which only agentreplay processes honor.
 
 ## Capture without changing your agent
-Point any OpenAI- or Anthropic-compatible client at the recording proxy, with streaming off:
+Point any OpenAI- or Anthropic-compatible client at the recording proxy. Streaming and non-streaming requests both work:
 
     agentreplay record --proxy --upstream http://localhost:1234 -o traces/run.jsonl
 
@@ -75,6 +75,12 @@ Or convert logs you already have:
 `jsonl-map` takes flat events (not raw OTLP exports); events whose type is not `llm` or `tool` are skipped.
 Imports and the proxy redact by default (`--no-redact-on-write` to disable). Request headers are never stored.
 Add rates for unpriced models with `--prices FILE`: `{"model": [input, cached_or_null, output]}` per 1M tokens.
+
+**Streams** (`stream: true`) are passed to the client as they arrive and stored as one ordinary step, so a streamed
+and a non-streamed run can be diffed. Replay does not re-emit a stream. A stream that is cut off or unreadable is
+recorded as a failed step and the proxy exits `2`; `--reject-streaming` refuses streams with HTTP 400 instead.
+Chat Completions streams report token usage only if the client asks; `--stream-usage` asks for it, which changes
+the request and adds a usage chunk to what the client receives. Without usage, token and cost gates cannot pass.
 
 **What replay means here:** these traces hold no agent code. Replay re-issues the logged requests to check and
 re-serve the log, and overrides do not change later requests. Use `ctx.llm` / `ctx.tool` for what-if replay.
@@ -176,10 +182,10 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         47 tests
+    tests/         52 tests
 
 ## Current limits
-- Sequential, non-streaming calls. Several tool calls in one reply are supported and run one at a time, in the model's order.
+- Sequential calls only. Streaming is captured by the proxy, not by `record MODULE:run`. Several tool calls in one reply are supported and run one at a time, in the model's order.
 - **Traces are plain text. Redaction is opt-in and best-effort: it misses unknown secret formats and does not remove personal data.**
 - The replay network and side-effect checks are test aids, not a security sandbox.
 - Diff alignment is heuristic: repeated identical steps can be paired in more than one way.
