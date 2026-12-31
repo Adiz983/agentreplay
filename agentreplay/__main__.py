@@ -36,6 +36,9 @@ def main(argv=None) -> int:
     rec.add_argument("--max-calls", type=int, help="stop after N model calls")
     rec.epilog = ("examples:  agentreplay record MODULE:run --input TEXT -o a.jsonl  |  "
                   "agentreplay record --proxy --upstream http://localhost:1234 -o a.jsonl")
+    rec.add_argument("--reject-streaming", action="store_true", help="proxy: answer stream:true with HTTP 400")
+    rec.add_argument("--stream-usage", action="store_true",
+                     help="proxy: ask chat/completions streams for token usage (adds a usage chunk)")
     imp = sub.add_parser("import", help="convert API logs into a trace",
                          epilog="example: agentreplay import log.json --format openai -o a.jsonl")
     imp.add_argument("log"); imp.add_argument("-o", required=True)
@@ -60,8 +63,12 @@ def main(argv=None) -> int:
                 n = import_log(a.log, a.o, a.format, a.map, a.redact_on_write, a.pattern)
                 print(f"imported {n} steps -> {a.o}")
             else:
-                n = serve(a.upstream, a.o, a.port, a.redact_on_write, a.pattern, a.max_calls)
+                n, broken = serve(a.upstream, a.o, a.port, a.redact_on_write, a.pattern, a.max_calls,
+                                  not a.reject_streaming, a.stream_usage)
                 print(f"saved {n} model calls -> {a.o}")
+                if broken:
+                    print(f"error: {broken} malformed stream(s), recorded as failed steps", file=sys.stderr)
+                    return 2
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

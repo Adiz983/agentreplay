@@ -48,3 +48,5 @@ jobs:
           agentreplay diff traces/ci-import.jsonl traces/ci-import.jsonl --policy examples/policy.json
           python examples/smoke_record.py traces/ci-proxy.jsonl
           agentreplay validate traces/ci-proxy.jsonl
+          python examples/smoke_record.py traces/ci-stream.jsonl --stream
+          agentreplay diff traces/ci-proxy.jsonl traces/ci-stream.jsonl --fail-on drift,status

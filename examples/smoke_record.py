@@ -19,8 +19,17 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        body = json.dumps(LOG[1 if req["messages"][-1]["role"] == "tool" else 0]["response"]).encode()
+        reply = LOG[1 if req["messages"][-1]["role"] == "tool" else 0]["response"]
         self.send_response(200)
+        if req.get("stream"):
+            message = reply["choices"][0]["message"]
+            calls = [dict(c, index=i) for i, c in enumerate(message.get("tool_calls") or [])]
+            chunks = [{"choices": [{"index": 0, "delta": {"content": message.get("content"), "tool_calls": calls},
+                                    "finish_reason": "stop"}]}, {"choices": [], "usage": reply["usage"]}]
+            body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode() + b"data: [DONE]\n\n"
+            self.send_header("Content-Type", "text/event-stream")
+        else:
+            body = json.dumps(reply).encode()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -30,7 +39,7 @@ def free_port():
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
-def main(out):
+def main(out, stream=False):
     fake = LocalServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     port = free_port()
@@ -50,7 +59,7 @@ def main(out):
                 time.sleep(0.1)
         for entry in LOG:
             req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
-                                         json.dumps(entry["request"]).encode(),
+                                         json.dumps({**entry["request"], "stream": stream}).encode(),
                                          {"Content-Type": "application/json", "Authorization": f"Bearer {KEY}"})
             opener.open(req, timeout=10).read()
         code = proxy.wait(timeout=20)
@@ -63,5 +72,6 @@ def main(out):
     return code
 
 if __name__ == "__main__":
-    path = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(tempfile.mkdtemp(), "proxy.jsonl")
-    sys.exit(main(path))
+    args = [a for a in sys.argv[1:] if a != "--stream"]
+    path = os.path.abspath(args[0]) if args else os.path.join(tempfile.mkdtemp(), "proxy.jsonl")
+    sys.exit(main(path, "--stream" in sys.argv))
