@@ -1,0 +1,6 @@
+[
+ [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_filing", "arguments": {"filing_id": "ACME-10K"}}},
+  {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_filing", "arguments": {"filing_id": "ACME-8K"}}}],
+ [{"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "CFO resigned."}]}},
+  {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "One customer is 46% of revenue."}]}}]
+]

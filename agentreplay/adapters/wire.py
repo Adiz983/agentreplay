@@ -42,6 +42,24 @@ def _args(raw):
 def _call(i, name, args):
     return {"id": i, "name": name, "args": _args(args)}
 
+def _turn_calls(messages):
+    """-> ({id: (name, args)} of the last assistant turn, index where that turn ends)"""
+    calls, end = {}, 0
+    for n, m in enumerate(messages):
+        found = [(c.get("id"), c["function"]["name"], c["function"].get("arguments"))
+                 for c in m.get("tool_calls") or []]
+        if m.get("type") == "function_call":
+            found = [(m.get("call_id"), m.get("name"), m.get("arguments"))]
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            found += [(b.get("id"), b.get("name"), b.get("input")) for b in m["content"]
+                      if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if m.get("role") == "assistant" or m.get("type") == "function_call":
+            if end != n:  # a new turn (consecutive function_call items are one turn)
+                calls = {}
+            calls.update({i: (name, _args(args)) for i, name, args in found})
+            end = n + 1
+    return calls, end
+
 def request_parts(fmt, req):
     """-> (model, system, messages, tools, tool_results{id: (ok, value)})"""
     results, system = {}, req.get("system") or req.get("instructions")
@@ -65,6 +83,15 @@ def request_parts(fmt, req):
                 results[b.get("tool_use_id")] = (not b.get("is_error"), b.get("content"))
     if system is not None:
         systems.insert(0, _text(system))
+    calls, end = _turn_calls(rest)
+    fresh = {}  # results answering the last turn -> the call they answer, for clients that rename IDs
+    for m in rest[end:]:
+        blocks = m.get("content") if isinstance(m.get("content"), list) else []
+        for i in [m.get("tool_call_id"), m.get("call_id"),
+                  *(b.get("tool_use_id") for b in blocks if isinstance(b, dict))]:
+            if i in calls:
+                fresh[i] = calls[i]
+    results = {i: (*v, fresh.get(i)) for i, v in results.items()}
     return req.get("model"), "\n".join(systems) or None, rest, req.get("tools"), results
 
 def response_parts(fmt, res):
@@ -130,7 +157,9 @@ class Builder:
 
     def add(self, parsed):
         (model, system, messages, tools, results), out, latency, error = parsed
-        for i, (ok, value) in results.items():
+        for i, (ok, value, call) in results.items():
+            if i not in self.pending and call:  # the client renamed the provider's ID
+                i = next((k for k, v in self.pending.items() if v == call), i)
             if i in self.pending:  # tool results arrive in the request after the call
                 name, args = self.pending.pop(i)
                 self.step("tool", name, {"args": args},

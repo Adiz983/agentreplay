@@ -39,7 +39,7 @@ def main(argv=None) -> int:
     imp = sub.add_parser("import", help="convert API logs into a trace",
                          epilog="example: agentreplay import log.json --format openai -o a.jsonl")
     imp.add_argument("log"); imp.add_argument("-o", required=True)
-    imp.add_argument("--format", required=True, choices=("openai", "anthropic", "jsonl-map"))
+    imp.add_argument("--format", required=True, choices=("openai", "anthropic", "jsonl-map", "mcp"))
     imp.add_argument("--map", action="append", default=[], help="jsonl-map only: field=dotted.path")
     imp.add_argument("--pattern", action="append", default=[])
     for cmd in (rec, imp):

@@ -38,13 +38,15 @@ def run(ctx, ticker):
     messages = [{"role": "user", "content": f"Risk brief for {ticker}. Today is {today}."}]
     for _ in range(8):
         reply = ctx.llm(model, SYSTEM, messages, SPECS)
-        call = reply["tool_call"]
-        if not call:
+        calls = reply.get("tool_calls") or ([reply["tool_call"]] if reply["tool_call"] else [])
+        if not calls:
             return reply["text"]
-        try:
-            result = ctx.tool(call["name"], call["args"])
-        except ToolError as e:
-            result = {"error": str(e)}
-        messages += [{"role": "assistant", "tool_call": call},
-                     {"role": "tool", "name": call["name"], "content": result}]
+        messages.append({"role": "assistant", "tool_calls": calls} if len(calls) > 1
+                        else {"role": "assistant", "tool_call": calls[0]})
+        for call in calls:  # one at a time, in the model's order, so replay is deterministic
+            try:
+                result = ctx.tool(call["name"], call["args"])
+            except ToolError as e:
+                result = {"error": str(e)}
+            messages.append({"role": "tool", "name": call["name"], "content": result})
     raise RuntimeError("no answer after 8 model calls")

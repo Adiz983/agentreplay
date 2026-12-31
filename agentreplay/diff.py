@@ -20,7 +20,8 @@ def _key(s):
     if s["kind"] == "tool":
         what = s["request"]["args"]
     elif s["kind"] == "llm" and s["response"]["ok"]:
-        what = s["response"]["value"].get("tool_call") or "final"
+        value = s["response"]["value"]
+        what = value.get("tool_calls") or value.get("tool_call") or "final"
     else:
         what = None
     return T.canon([*_label(s), what])
