@@ -94,10 +94,16 @@ def request_parts(fmt, req):
     results = {i: (*v, fresh.get(i)) for i, v in results.items()}
     return req.get("model"), "\n".join(systems) or None, rest, req.get("tools"), results
 
+def reasoning_count(u, details, key="reasoning_tokens"):
+    """The provider's own count, or None. Never estimated from thinking text."""
+    n = (u.get(details) or {}).get(key)
+    return n if type(n) is int and n >= 0 else None
+
 def response_parts(fmt, res):
     """-> (text, [calls], usage or None)"""
     u, calls = res.get("usage") or {}, []
     cached = write = 0
+    reasoning, hidden = None, False
     if fmt == "anthropic":
         blocks = res["content"]
         text = _text([b for b in blocks if b.get("type") == "text"])
@@ -105,6 +111,8 @@ def response_parts(fmt, res):
         cached, write = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
         tin, tout = u.get("input_tokens"), u.get("output_tokens")
         tin = None if tin is None else tin + cached + write  # Anthropic reports cache tokens separately
+        reasoning = reasoning_count(u, "output_tokens_details", "thinking_tokens")  # part of output_tokens
+        hidden = reasoning is None and any(b.get("type") in ("thinking", "redacted_thinking") for b in blocks)
     elif "choices" in res:
         m = res["choices"][0]["message"]
         text = _text(m.get("content"))
@@ -112,12 +120,14 @@ def response_parts(fmt, res):
                  for c in m.get("tool_calls") or []]
         tin, tout = u.get("prompt_tokens"), u.get("completion_tokens")
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        reasoning = reasoning_count(u, "completion_tokens_details")
     else:  # Responses API
         items = res["output"]
         text = "".join(_text(i.get("content")) for i in items if i.get("type") == "message")
         calls = [_call(i["call_id"], i["name"], i.get("arguments")) for i in items if i.get("type") == "function_call"]
         tin, tout = u.get("input_tokens"), u.get("output_tokens")
         cached = (u.get("input_tokens_details") or {}).get("cached_tokens") or 0
+        reasoning = reasoning_count(u, "output_tokens_details")
     usage = None
     if isinstance(tin, int) and isinstance(tout, int):
         usage = {"input_tokens": tin, "output_tokens": tout}
@@ -125,6 +135,10 @@ def response_parts(fmt, res):
             usage["cached_input_tokens"] = cached
         if write:
             usage["cache_write_tokens"] = write
+        if reasoning is not None:  # absent means "not reported", which is not the same as 0
+            usage["reasoning_tokens"] = reasoning
+        if hidden:
+            usage["reasoning_unreported"] = True
     return text, calls, usage
 
 def parse(fmt, request, response=None, latency_ms=None, error=None):

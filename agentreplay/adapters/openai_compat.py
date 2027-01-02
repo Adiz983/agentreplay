@@ -30,6 +30,9 @@ def _usage(u):
     cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
     if cached:
         usage["cached_input_tokens"] = cached  # already included in input_tokens
+    reasoning = (u.get("completion_tokens_details") or {}).get("reasoning_tokens")
+    if type(reasoning) is int and reasoning >= 0:
+        usage["reasoning_tokens"] = reasoning  # already included in output_tokens
     return usage
 
 def LLM(request):

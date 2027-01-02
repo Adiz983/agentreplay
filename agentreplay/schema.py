@@ -51,6 +51,9 @@ def validate(rows, path="trace"):
             if usage is not None and not all(type(usage.get(k)) is int and usage[k] >= 0
                                              for k in ("input_tokens", "output_tokens")):
                 fail("usage needs non-negative integer input_tokens and output_tokens")
+            if usage is not None and "reasoning_tokens" in usage and not (
+                    type(usage["reasoning_tokens"]) is int and usage["reasoning_tokens"] >= 0):
+                fail("usage.reasoning_tokens must be a non-negative integer")
         elif kind == "end":
             if not isinstance(row.get("status"), str):
                 fail("end line needs a string 'status'")

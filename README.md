@@ -93,6 +93,20 @@ it is not a live MCP proxy. JSON-RPC batching was dropped from MCP in the 2025-0
 
 Agents handle parallel calls with `reply.get("tool_calls")` (present only when there are two or more).
 
+## Reasoning-token gates
+Reasoning tokens are recorded when the provider reports them (OpenAI `reasoning_tokens`, Anthropic
+`thinking_tokens`). They are already part of output tokens, so cost is not counted twice. A missing count is
+never estimated, and never treated as zero.
+
+    agentreplay import examples/logs/reasoning.json --format openai -o traces/think.jsonl
+    agentreplay diff traces/think.jsonl traces/think.jsonl --policy examples/reasoning_policy.json
+
+That should fail: 3560 of 3785 output tokens are reasoning. Policy keys: `max_reasoning_tokens`,
+`max_reasoning_ratio` (0 to 1, over calls that report a count). `--fail-on reasoning` fails when the candidate
+reasons more than the baseline (`--max-reasoning-delta PCT` allows some variation). Unreported counts print
+`NOT CHECKED`; Anthropic thinking without a count fails as unverifiable. Traces recorded before this version
+did not keep the count, so re-record them.
+
 ## Why
 Debugging an agent by re-running it costs money, can repeat real side effects (refunds, emails, writes),
 and may not reproduce the bug, because model and tool responses vary. agentreplay records every model call,
@@ -182,7 +196,7 @@ If you redacted with `--pattern`, pass the same pattern to `replay`.
 ## Layout
     agentreplay/   trace.py, runtime.py, diff.py, CLI, adapters/
     examples/      sample agents, override files, determinism checker
-    tests/         52 tests
+    tests/         58 tests
 
 ## Current limits
 - Sequential calls only. Streaming is captured by the proxy, not by `record MODULE:run`. Several tool calls in one reply are supported and run one at a time, in the model's order.
