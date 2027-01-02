@@ -1,7 +1,8 @@
 import json
 from . import wire
 
-FIELDS = ("type", "name", "model", "input", "output", "input_tokens", "output_tokens", "latency_ms")
+FIELDS = ("type", "name", "model", "input", "output", "input_tokens", "output_tokens", "reasoning_tokens",
+          "latency_ms")
 
 def read_json(path):
     """One JSON document, or one per line."""
@@ -92,7 +93,8 @@ def import_log(source, out, fmt, mapping=(), redact=True, patterns=()):
             if fmt == "jsonl-map":
                 v = {k: _get(row, p) for k, p in paths.items()}
                 if v["type"] == "llm":
-                    usage = {"prompt_tokens": v["input_tokens"], "completion_tokens": v["output_tokens"]}
+                    usage = {"prompt_tokens": v["input_tokens"], "completion_tokens": v["output_tokens"],
+                             "completion_tokens_details": {"reasoning_tokens": v["reasoning_tokens"]}}
                     req = {"model": v["model"], "messages": v["input"] if isinstance(v["input"], list)
                            else [{"role": "user", "content": v["input"]}]}
                     res = {"choices": [{"message": {"content": v["output"]}}], "usage": usage}

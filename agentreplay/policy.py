@@ -2,7 +2,8 @@
 import json
 from collections import Counter
 
-LIMITS = ("max_tool_calls", "max_tokens", "max_cost_usd", "max_latency_ms", "max_step_latency_ms")
+LIMITS = ("max_tool_calls", "max_tokens", "max_cost_usd", "max_latency_ms", "max_step_latency_ms",
+          "max_reasoning_tokens", "max_reasoning_ratio")
 KEYS = {*LIMITS, "tool_budgets", "forbidden_tools", "forbidden_sequences"}
 
 def load_policy(path):
@@ -14,7 +15,7 @@ def load_policy(path):
     strings = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
     for k, v in p.items():
         if k in LIMITS:
-            ok = number(v)
+            ok = number(v) and (k != "max_reasoning_ratio" or v <= 1)
         elif k == "tool_budgets":
             ok = isinstance(v, dict) and all(number(x) for x in v.values())
         elif k == "forbidden_tools":
@@ -61,6 +62,21 @@ def check(steps, status, p, allow_stubbed=False):
     ceiling("max_tokens", [((u["input_tokens"] + u["output_tokens"]) if (u := s.get("usage")) else None, stub(s))
                            for s in llm])
     ceiling("max_cost_usd", [(s.get("cost_usd"), stub(s)) for s in llm])
+
+    if "max_reasoning_tokens" in p or "max_reasoning_ratio" in p:
+        measured = [s["usage"] for s in llm if s.get("usage") and (allow_stubbed or not stub(s))]
+        reported = [u for u in measured if "reasoning_tokens" in u]
+        thought, out_of = sum(u["reasoning_tokens"] for u in reported), sum(u["output_tokens"] for u in reported)
+        values = {"max_reasoning_tokens": thought, "max_reasoning_ratio": round(thought / out_of, 4) if out_of else 0}
+        for key, value in values.items():
+            if key not in p:
+                continue
+            if value > p[key]:
+                failures.append(f"{key}: {value} > {p[key]}")
+            elif any(u.get("reasoning_unreported") for u in measured):
+                failures.append(f"{key}: cannot be verified, thinking with no token count")
+            elif len(reported) < len(llm):
+                skipped.append(f"{key}: NOT CHECKED for {len(llm) - len(reported)} llm calls without a measured count")
 
     timed = [s for s in steps if s["source"] == "live" and s.get("latency_ms") is not None]
     for key, value in (("max_latency_ms", round(sum(s["latency_ms"] for s in timed), 2)),

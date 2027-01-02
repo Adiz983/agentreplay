@@ -80,7 +80,14 @@ def summary(path):
         key = s["request_hash"]
         streak = streak + 1 if key == prev else 1
         prev, best = key, max(best, streak)
-    return {"status": end["status"], "output": end.get("output"), "steps": len(steps), "llm_calls": len(llm),
+    reported = [u for u in (s["usage"] for s in llm if s["source"] != "stub") if u and "reasoning_tokens" in u]
+    thought = sum(u["reasoning_tokens"] for u in reported) if reported else None
+    out_of = sum(u["output_tokens"] for u in reported)
+    reasoning = {"reasoning_tokens": thought,
+                 "reasoning_ratio": round(thought / out_of, 4) if out_of else None,
+                 "reasoning_unreported_calls": sum(1 for s in llm if s["source"] != "stub") - len(reported),
+                 "hidden_thinking_calls": sum(1 for u in used if u.get("reasoning_unreported"))}
+    return {**reasoning, "status": end["status"], "output": end.get("output"), "steps": len(steps), "llm_calls": len(llm),
             "input_tokens": sum(u["input_tokens"] for u in used),
             "output_tokens": sum(u["output_tokens"] for u in used),
             "estimated_llm_calls": sum(1 for s in llm if s["source"] == "stub"
@@ -151,10 +158,11 @@ def render(d):
     else:
         out.append("No step divergence")
     out.append(f"\n{'metric':24}{'baseline':>12}{'candidate':>12}{'delta':>12}")
-    for k in ("steps", "llm_calls", "input_tokens", "output_tokens", "cost_usd", "max_repeated_tool_call"):
+    for k in ("steps", "llm_calls", "input_tokens", "output_tokens", "reasoning_tokens", "cost_usd",
+              "max_repeated_tool_call"):
         x, y = a[k], b[k]
         delta = "n/a" if x is None or y is None else f"{y - x:+.6f}" if k == "cost_usd" else f"{y - x:+}"
-        unsure = k in ("input_tokens", "output_tokens", "cost_usd")
+        unsure = k in ("input_tokens", "output_tokens", "reasoning_tokens", "cost_usd")
         mark = lambda v, est: f"~{v}" if unsure and est and v not in (None, "n/a") else str(v)
         ea, eb = a["estimated_llm_calls"], b["estimated_llm_calls"]
         out.append(f"{k:24}{mark(x, ea):>12}{mark(y, eb):>12}{mark(delta, ea or eb):>12}")

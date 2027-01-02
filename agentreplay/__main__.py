@@ -22,9 +22,10 @@ def main(argv=None) -> int:
         cmd.add_argument("--pattern", action="append", default=[])
     r = sub.add_parser("redact"); r.add_argument("trace"); r.add_argument("--pattern", action="append", default=[])
     where = r.add_mutually_exclusive_group(); where.add_argument("-o"); where.add_argument("--in-place", action="store_true")
-    dif.add_argument("--fail-on", action="append", default=[], help="drift,loop,tokens,status")
+    dif.add_argument("--fail-on", action="append", default=[], help="drift,loop,tokens,status,reasoning")
     dif.add_argument("--max-loop", type=int)
     dif.add_argument("--max-token-delta", type=float, help="percent")
+    dif.add_argument("--max-reasoning-delta", type=float, help="percent, for --fail-on reasoning")
     dif.add_argument("--allow-stubbed-fail", action="store_true", help="count stubbed estimates in gates")
     dif.add_argument("--policy", help="JSON file of invariants checked on the candidate")
     dif.epilog = "exit codes: 0 pass, 1 gate failed (or, without a gate, runs differ), 2 usage, file or schema error"
@@ -89,7 +90,9 @@ def main(argv=None) -> int:
             u = s["usage"] or {}
             what = s["request"].get("args", s["request"].get("model", ""))
             print(f"{s['seq']:>3} {s['kind']:6} {s['name']:14} {s['source']:8} "
-                  f"tok={u.get('input_tokens', 0) + u.get('output_tokens', 0):<5} {T.canon(what)}")
+                  f"tok={u.get('input_tokens', 0) + u.get('output_tokens', 0):<5} "
+                  + (f"reasoning={u['reasoning_tokens']} " if "reasoning_tokens" in u else "")
+                  + T.canon(what))
         return 0
     if a.cmd == "redact":
         try:
@@ -105,9 +108,10 @@ def main(argv=None) -> int:
         checks = {c.strip() for v in a.fail_on for c in v.split(",") if c.strip()}
         if checks - set(gate.CHECKS):
             p.error(f"unknown --fail-on value(s): {sorted(checks - set(gate.CHECKS))}")
-        if (a.max_loop is not None and "loop" not in checks) or (
+        if (a.max_reasoning_delta is not None and "reasoning" not in checks) or (
+                a.max_loop is not None and "loop" not in checks) or (
                 a.max_token_delta is not None and "tokens" not in checks) or (
-                a.allow_stubbed_fail and "tokens" not in checks and not a.policy):
+                a.allow_stubbed_fail and not checks & {"tokens", "reasoning"} and not a.policy):
             p.error("a threshold was given without its --fail-on check")
         try:
             d = diff(a.baseline, a.candidate)
@@ -116,7 +120,8 @@ def main(argv=None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 2  # not to be confused with a gate failure
         if checks:
-            d["gate"] = gate.evaluate(d, checks, a.max_loop, a.max_token_delta or 0.0, a.allow_stubbed_fail)
+            d["gate"] = gate.evaluate(d, checks, a.max_loop, a.max_token_delta or 0.0, a.allow_stubbed_fail,
+                                      a.max_reasoning_delta or 0.0)
         if policy:
             _, steps, end = T.load(a.candidate)
             failures, skipped = check(steps, end["status"], policy, a.allow_stubbed_fail)

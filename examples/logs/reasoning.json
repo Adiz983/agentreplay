@@ -1,0 +1,4 @@
+{"request": {"model": "qwen/qwen3.5-9b", "messages": [{"role": "user", "content": "Say hello in five words."}]},
+ "response": {"choices": [{"message": {"content": "Hello, how do you do?"}}],
+              "usage": {"prompt_tokens": 16, "completion_tokens": 3785,
+                        "completion_tokens_details": {"reasoning_tokens": 3560}}}}
